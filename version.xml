@@ -11,8 +11,8 @@
 <version>
 	<application>docxFontStripper</application>
 	<type>plugins.generic</type>
-	<release>1.5.0.1</release>
-	<date>2026-11-22</date>
+	<release>1.6.0.0</release>
+	<date>2026-12-02</date>
 	<lazy-load>1</lazy-load>
 	<class>DocxFontStripperPlugin</class>
 </version>
