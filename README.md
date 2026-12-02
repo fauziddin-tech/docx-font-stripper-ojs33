@@ -17,9 +17,9 @@ Sejak 1.4.0.0 plugin ini juga **menampilkan ukuran setiap file di daftar file ba
 (workflow, dasbor penulis, reviewer), dengan file 5 MB ke atas ditandai merah. Fitur ini
 dipindahkan dari tema Manuscript-Daffa. Lihat [Ukuran file di backend](#ukuran-file-di-backend).
 
-Sejak 1.6.0.0 / 2.6.0.0 penulis **wajib mengunggah minimal satu file naskah**: wizard
-submission menolak melanjutkan atau menyelesaikan submission tanpa file dan menampilkan
-peringatan. Lihat [File naskah wajib](#file-naskah-wajib).
+Sejak 1.6.0.0 / 2.6.0.0 penulis **wajib mengunggah file berjenis Article Text**: wizard
+submission menolak melanjutkan atau menyelesaikan submission tanpa file itu dan menampilkan
+peringatan. Lihat [Article Text wajib](#article-text-wajib).
 
 Contoh nyata:
 
@@ -61,7 +61,7 @@ Hook yang dipakai di OJS 3.5 (pkp-lib tag `3_5_0-6`) bernama sama dengan di OJS 
 | `submissionfilesuploadform::validate` | `lib/pkp/classes/form/Form.php:311` (wizard unggah) |
 | `SubmissionFile::validate` | `lib/pkp/classes/submissionFile/Repository.php:252`. `POST` menyimpan file dulu lalu menghapusnya bila ada galat; `PUT` memvalidasi sebelum menyimpan, jadi nama di `$_FILES['file']` juga diperiksa |
 | `TemplateManager::display` | `lib/pkp/classes/template/PKPTemplateManager.php:1488` |
-| `Submission::validateSubmit` | `lib/pkp/classes/submission/Repository.php:479` (file naskah wajib) |
+| `Submission::validateSubmit` | `lib/pkp/classes/submission/Repository.php:479` (Article Text wajib) |
 
 Perbedaan teknis: file di `files_dir` diproses langsung di tempatnya; bila penyimpanan bukan
 `files_dir` lokal, file disalin ke temp, diproses, lalu ditulis balik lewat Flysystem 3.
@@ -152,28 +152,39 @@ penolakan dicatat ke error log PHP, mis.:
 Tidak dijaga plugin ini (bukan file submission, hanya bisa diunggah manajer/editor): file
 pustaka penerbit, gambar sampul, file galley terbitan (issue galley), logo/favicon jurnal.
 
-## File naskah wajib
+## Article Text wajib
 
-Di OJS 3.3, penulis bisa melewati langkah 2 (*Unggah Naskah*) tanpa mengunggah file apa pun
-dan tetap menekan **Selesaikan Submission** di langkah 4. Editor lalu menerima submission
-kosong. Plugin ini menutup celah itu:
+Di OJS 3.3, penulis bisa melewati langkah 2 (*Unggah Naskah*) tanpa mengunggah file apa pun,
+atau hanya mengunggah file pendukung, lalu tetap menekan **Selesaikan Submission** di
+langkah 4. Editor lalu menerima submission tanpa naskah. Plugin ini menutup celah itu:
+submission harus memiliki minimal satu file berjenis **Article Text**.
 
-| Langkah wizard (OJS 3.3) | Hook | Akibat bila belum ada file |
+| Langkah wizard (OJS 3.3) | Hook | Akibat bila belum ada file Article Text |
 |---|---|---|
-| 2. Unggah Naskah → *Simpan dan lanjutkan* | `submissionsubmitstep2form::validate` (`lib/pkp/classes/form/Form.inc.php:285`) | Tetap di langkah 2, muncul peringatan *"File naskah belum diunggah. Unggah minimal satu file naskah (mis. Article Text) sebelum melanjutkan."* |
-| 4. Konfirmasi → *Selesaikan Submission* | `submissionsubmitstep4form::validate` (sama) | Submission tidak diselesaikan, muncul peringatan *"File naskah belum diunggah, sehingga submission belum dapat diselesaikan. Kembali ke langkah 2 (Unggah Naskah) dan unggah minimal satu file naskah."* |
+| 2. Unggah Naskah → *Simpan dan lanjutkan* | `submissionsubmitstep2form::validate` (`lib/pkp/classes/form/Form.inc.php:285`) | Tetap di langkah 2, muncul peringatan *"Belum ada file berjenis "Article Text". Unggah naskah artikel dan pilih jenis file "Article Text" sebelum melanjutkan."* |
+| 4. Konfirmasi → *Selesaikan Submission* | `submissionsubmitstep4form::validate` (sama) | Submission tidak diselesaikan, muncul peringatan *"Belum ada file berjenis "Article Text", sehingga submission belum dapat diselesaikan. Kembali ke langkah 2 (Unggah Naskah), unggah naskah artikel, dan pilih jenis file "Article Text"."* |
 
-- Langkah 4 ikut diperiksa untuk file yang dihapus sesudah langkah 2, atau submission lama
-  yang sudah melewati langkah 2 sebelum plugin ini dipasang.
-- Yang dihitung adalah file pada tahap *Submission* dengan jenis file apa pun.
+Jenis file mana yang dihitung (`classes/RequiredManuscriptGenre.inc.php`):
+
+1. Jenis file Article Text bawaan OJS, dikenali dari kuncinya `SUBMISSION`. Kunci ini tetap
+   walaupun namanya diganti (mis. menjadi "Naskah Artikel"); peringatan memakai nama yang
+   tampil di jurnal.
+2. Bila jurnal sudah menghapus atau menonaktifkan jenis itu: jenis file naskah utama
+   lainnya, yaitu yang bukan *pendukung* (supplementary) dan bukan *dependen*.
+3. Bila tidak ada keduanya: file jenis apa pun cukup.
+
+File pendukung (Research Instrument, Data Set, Other, …) dan file lain tidak memenuhi syarat.
+
+- Langkah 4 ikut diperiksa untuk file yang dihapus atau diganti jenisnya sesudah langkah 2,
+  dan submission lama yang sudah melewati langkah 2 sebelum plugin ini dipasang.
 - Peringatan tampil seperti galat bawaan OJS ("pilih jenis file"), di atas formulir langkah itu.
 - Bila pemeriksaan itu sendiri gagal (galat basis data, dsb.), submission **tidak** diblokir;
   galatnya dicatat ke error log PHP.
 
 Di OJS 3.5, wizard baru hanya mewajibkan jenis file yang dicentang *Wajib untuk submission*
-di *Alur Kerja → Submission → Komponen*. Plugin menambahkan galat "File naskah belum diunggah"
-pada bagian *File* di langkah Tinjau bila tidak ada file sama sekali (hook
-`Submission::validateSubmit`), sehingga tombol *Submit* tidak dapat dipakai.
+di *Alur Kerja → Submission → Komponen*. Bila OJS sendiri belum melaporkan galat file, plugin
+menambahkan galat yang sama ("Belum ada file berjenis "Article Text"…") pada bagian *File* di
+langkah Tinjau (hook `Submission::validateSubmit`), sehingga tombol *Submit* tidak dapat dipakai.
 
 ## Ukuran file di backend
 

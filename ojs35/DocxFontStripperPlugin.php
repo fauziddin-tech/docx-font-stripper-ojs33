@@ -37,9 +37,9 @@
  * answers ?docxFontStripperFileSizes=1&submissionId=N on the journal's
  * "About this Publishing System" page with JSON instead of the page.
  *
- * Required manuscript file: Submission::validateSubmit
+ * Required Article Text: Submission::validateSubmit
  * (classes/submission/Repository.php:479) adds a "files" error when the
- * submission has no file, so the wizard's review step lists it and the
+ * submission has no file of the Article Text type, so the wizard's review step lists it and the
  * submission cannot be submitted. OJS's own check only covers file types
  * marked "required to submit"; it is left to report those.
  */
@@ -50,6 +50,7 @@ require_once __DIR__ . '/classes/DocxFontStripper.inc.php';
 require_once __DIR__ . '/classes/UploadGuard.inc.php';
 require_once __DIR__ . '/classes/GalleyFileSize.inc.php';
 require_once __DIR__ . '/classes/SubmissionFileSizes.inc.php';
+require_once __DIR__ . '/classes/RequiredManuscriptGenre.inc.php';
 
 use APP\core\Application;
 use APP\facades\Repo;
@@ -68,6 +69,7 @@ use PKP\plugins\GenericPlugin;
 use PKP\plugins\Hook;
 use PKP\submission\PKPSubmission;
 use PKP\submissionFile\SubmissionFile;
+use RequiredManuscriptGenre;
 use SubmissionFileSizes;
 use Throwable;
 use UploadGuard;
@@ -310,8 +312,9 @@ class DocxFontStripperPlugin extends GenericPlugin
     }
 
     /**
-     * Submission::validateSubmit callback: a submission needs at least one
-     * file before it can be submitted.
+     * Submission::validateSubmit callback: a submission needs a file of the
+     * Article Text type (classes/RequiredManuscriptGenre.inc.php) before it
+     * can be submitted.
      *
      * @param array $args [array &$errors, Submission $submission, Context $context]
      */
@@ -324,18 +327,38 @@ class DocxFontStripperPlugin extends GenericPlugin
         }
 
         try {
-            $count = Repo::submissionFile()
+            $genres = [];
+            $genreDao = DAORegistry::getDAO('GenreDAO'); /** @var \PKP\submission\GenreDAO $genreDao */
+            $genreResults = $genreDao->getEnabledByContextId((int) $submission->getData('contextId'));
+            while ($genre = $genreResults->next()) {
+                $genres[] = [
+                    'id' => (int) $genre->getId(),
+                    'key' => $genre->getKey(),
+                    'supplementary' => (bool) $genre->getSupplementary(),
+                    'dependent' => (bool) $genre->getDependent(),
+                    'name' => (string) $genre->getLocalizedName(),
+                ];
+            }
+            $fileGenreIds = Repo::submissionFile()
                 ->getCollector()
                 ->filterBySubmissionIds([(int) $submission->getId()])
                 ->filterByFileStages([SubmissionFile::SUBMISSION_FILE_SUBMISSION])
-                ->getCount();
+                ->getMany()
+                ->map(fn (SubmissionFile $file) => $file->getData('genreId') ? (int) $file->getData('genreId') : null)
+                ->values()
+                ->all();
         } catch (Throwable $e) {
             // Never block a submission because the check itself failed.
             $this->log('required file check: ' . $e->getMessage());
             return false;
         }
-        if ($count === 0) {
-            $errors['files'] = [__('plugins.generic.docxFontStripper.fileRequired')];
+
+        $rule = new RequiredManuscriptGenre($genres);
+        if (!$rule->isSatisfied($fileGenreIds)) {
+            $names = $rule->names(' ' . __('plugins.generic.docxFontStripper.or') . ' ');
+            $errors['files'] = [$names === ''
+                ? __('plugins.generic.docxFontStripper.fileRequired')
+                : __('plugins.generic.docxFontStripper.genreRequired', ['genre' => $names])];
         }
         return false;
     }
