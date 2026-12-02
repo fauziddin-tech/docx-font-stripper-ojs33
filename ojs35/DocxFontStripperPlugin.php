@@ -36,6 +36,12 @@
  * TemplateManager::display adds js/fileSizes.js to back end pages, and
  * answers ?docxFontStripperFileSizes=1&submissionId=N on the journal's
  * "About this Publishing System" page with JSON instead of the page.
+ *
+ * Required manuscript file: Submission::validateSubmit
+ * (classes/submission/Repository.php:479) adds a "files" error when the
+ * submission has no file, so the wizard's review step lists it and the
+ * submission cannot be submitted. OJS's own check only covers file types
+ * marked "required to submit"; it is left to report those.
  */
 
 namespace APP\plugins\generic\docxFontStripper;
@@ -61,6 +67,7 @@ use PKP\facades\Locale;
 use PKP\plugins\GenericPlugin;
 use PKP\plugins\Hook;
 use PKP\submission\PKPSubmission;
+use PKP\submissionFile\SubmissionFile;
 use SubmissionFileSizes;
 use Throwable;
 use UploadGuard;
@@ -92,6 +99,7 @@ class DocxFontStripperPlugin extends GenericPlugin
             Hook::add('SubmissionFile::edit', $this->handleSubmissionFileEdit(...));
             Hook::add('submissionfilesuploadform::validate', $this->guardWizardUpload(...));
             Hook::add('SubmissionFile::validate', $this->guardApiUpload(...));
+            Hook::add('Submission::validateSubmit', $this->requireSubmissionFile(...));
             // Must run before registerGalleySizeFilter: answering the size
             // lookup ends the hook chain.
             Hook::add('TemplateManager::display', $this->handleFileSizes(...));
@@ -299,6 +307,37 @@ class DocxFontStripperPlugin extends GenericPlugin
         $args[0]->addError('uploadedFile', $message);
         $this->sendJsonError($message);
         return Hook::CONTINUE;
+    }
+
+    /**
+     * Submission::validateSubmit callback: a submission needs at least one
+     * file before it can be submitted.
+     *
+     * @param array $args [array &$errors, Submission $submission, Context $context]
+     */
+    public function requireSubmissionFile(string $hookName, array $args): bool
+    {
+        $errors = &$args[0];
+        $submission = $args[1];
+        if (!empty($errors['files'])) {
+            return false;
+        }
+
+        try {
+            $count = Repo::submissionFile()
+                ->getCollector()
+                ->filterBySubmissionIds([(int) $submission->getId()])
+                ->filterByFileStages([SubmissionFile::SUBMISSION_FILE_SUBMISSION])
+                ->getCount();
+        } catch (Throwable $e) {
+            // Never block a submission because the check itself failed.
+            $this->log('required file check: ' . $e->getMessage());
+            return false;
+        }
+        if ($count === 0) {
+            $errors['files'] = [__('plugins.generic.docxFontStripper.fileRequired')];
+        }
+        return false;
     }
 
     /**

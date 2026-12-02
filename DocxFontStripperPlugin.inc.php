@@ -38,6 +38,16 @@
  *  - TemplateManager::display adds js/fileSizes.js to back end pages, and
  *    answers ?docxFontStripperFileSizes=1&submissionId=N on the journal's
  *    "About this Publishing System" page with JSON instead of the page.
+ *
+ * Required manuscript file: OJS 3.3 lets an author finish the submission
+ * wizard without uploading any file. The wizard now refuses to continue
+ * until at least one file is uploaded, and shows why:
+ *  - submissionsubmitstep2form::validate lib/pkp/classes/form/Form.inc.php:285
+ *    "Save and continue" on step 2 (Upload Submission).
+ *  - submissionsubmitstep4form::validate lib/pkp/classes/form/Form.inc.php:285
+ *    "Finish Submission" on step 4 (for a file removed after step 2).
+ *  A form error becomes a notification in the step's inPlaceNotification
+ *  (Form::validate), the way OJS shows its own "choose a file type" error.
  */
 
 import('lib.pkp.classes.plugins.GenericPlugin');
@@ -68,6 +78,8 @@ class DocxFontStripperPlugin extends GenericPlugin {
 			HookRegistry::register('SubmissionFile::edit', [$this, 'handleSubmissionFileEdit']);
 			HookRegistry::register('submissionfilesuploadform::validate', [$this, 'guardWizardUpload']);
 			HookRegistry::register('SubmissionFile::validate', [$this, 'guardApiUpload']);
+			HookRegistry::register('submissionsubmitstep2form::validate', [$this, 'requireSubmissionFile']);
+			HookRegistry::register('submissionsubmitstep4form::validate', [$this, 'requireSubmissionFile']);
 			// Must run before registerGalleySizeFilter: answering the size
 			// lookup ends the hook chain.
 			HookRegistry::register('TemplateManager::display', [$this, 'handleFileSizes']);
@@ -173,6 +185,41 @@ class DocxFontStripperPlugin extends GenericPlugin {
 			$errors['fileId'] = [$this->_blockedMessage($extension)];
 			break;
 		}
+		return false;
+	}
+
+	/**
+	 * submissionsubmitstep2form::validate and submissionsubmitstep4form::validate
+	 * callback: the author may not continue (step 2) or finish (step 4) the
+	 * submission wizard before uploading at least one file.
+	 *
+	 * @param string $hookName
+	 * @param array $args [SubmissionSubmitForm $form, mixed &$value]
+	 * @return bool
+	 */
+	public function requireSubmissionFile($hookName, $args) {
+		$form = $args[0];
+		$submission = $form->submission ?? null;
+		if (!$submission) return false;
+
+		try {
+			import('lib.pkp.classes.submission.SubmissionFile');
+			$count = (int) Services::get('submissionFile')->getCount([
+				'fileStages' => [SUBMISSION_FILE_SUBMISSION],
+				'submissionIds' => [(int) $submission->getId()],
+			]);
+		} catch (Throwable $e) {
+			// Never block a submission because the check itself failed.
+			$this->_log('required file check: ' . $e->getMessage());
+			return false;
+		}
+		if ($count > 0) return false;
+
+		$key = strpos($hookName, 'step4') !== false
+			? 'plugins.generic.docxFontStripper.fileRequired.finish'
+			: 'plugins.generic.docxFontStripper.fileRequired';
+		$form->addError('files', __($key));
+		$form->addErrorField('files');
 		return false;
 	}
 
